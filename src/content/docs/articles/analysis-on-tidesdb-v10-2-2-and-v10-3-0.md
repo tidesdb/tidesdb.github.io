@@ -24,7 +24,7 @@ head:
 
 With the year coming to an end and great work from awesome contributors all around the world to TidesDB I ran analysis on the year end minor release v10.3.0 which accumulates bug fixes, optimization work and more against the former v10.2.2.  We are always striving for performance and correctness so regression testing is rather important.
 
-I ran this analysis using TidesDB's own benchmark suite, <a target="_blank" href="https://github.com/tidesdb/tidesdb/tree/master/bench">tidesdb_bench</a>, on a dedicated box as seen below:
+I used TidesDB's own benchmark suite, <a target="_blank" href="https://github.com/tidesdb/tidesdb/tree/master/bench">tidesdb_bench</a>, on a dedicated box as seen below:
 ```
 Intel i9-13900, 24 threads online, 8 P-core (5.3-5.6 GHz) + 16 E-core (4.2 GHz)
 Ubuntu 24.04.4 LTS (6.8.0-136-generic)
@@ -34,29 +34,27 @@ gcc 13.3.0
 glibc
 ```
 
-Every pass loads a fresh store of 10 million operations across 8 threads, then runs each workload for 20 seconds against it.  I threw one pass away to warm the box and ran five rounds, alternating the two versions and swapping which goes first, and what I report is the median.  I also made sure every pass read from a store of the same shape, since a load that ends in fewer tables reads 10 to 30 percent faster no matter the version.
+Every pass loads a fresh store of 10 million operations across 8 threads, then runs each workload for 20 seconds.  I threw the first pass away to warm the box, then ran five rounds alternating the two versions.  What I report is the median.
 
 ![Throughput change by workload](/analysis-on-tidesdb-v10-2-2-and-v10-3-0/change_ecore.png)
 
-Scans are the headline.  A scan of 100 entries went from 9.18 million entries a second to 14.68 million, between 56 and 60 percent more in every round, and the median scan fell from 87 microseconds to 55.
+Scans are the headline.  A scan of 100 entries went from 9.18 million entries a second to 14.68 million, about 1.6x, and the median scan dropped from 87 microseconds to 55.
 
 ![Scans](/analysis-on-tidesdb-v10-2-2-and-v10-3-0/scans.png)
 
-That is two changes that came out of profiling.  The merge iterator asked every table of a level whether a range delete covered each key, even when no table carried one, and an iterator opened a cursor into every table of the column family before it read a key, 63 of them here for a scan that touches a handful.  Now a level with no range deletes is never asked, and a cursor opens when the scan reaches its table.
+That came out of profiling.  An iterator was doing work up front for tables a scan never touches, and now it only does it for the ones it reaches.
 
 ![Point reads](/analysis-on-tidesdb-v10-2-2-and-v10-3-0/point_reads.png)
 
-Point reads are up at every isolation level, 9 percent at snapshot isolation.  A snapshot transaction recorded every read into a read set nothing ever looked at, and every transaction built an index over its own writes even when it never wrote.  Both are gone.
+Point reads improved at all isolation levels, 9% at snapshot isolation, where a transaction no longer keeps a read set nothing looked at.
 
-Writes change least.  A load that commits 1,000 puts at a time is about 5 percent faster because a commit no longer looks up every key of a batch that wrote none twice, and the single put load is flat, half a percent lower in every round, which I am reporting as it is.
+Writes moved the least.  Committing 1,000 puts at a time is about 5% faster, and single puts are flat, half a percent lower to be exact.
 
-The 8 performance cores tell the same story, with scans 60 percent faster, snapshot point reads 5 percent and the batch load 11 percent.
+The 8 performance cores agree.  Scans gain 60%, snapshot point reads 5% and batch commits 11%.
 
 ![Throughput change by workload on the performance cores](/analysis-on-tidesdb-v10-2-2-and-v10-3-0/change_pcore.png)
 
-Performance is only half of this release.  A flipped bit in the manifest could be taken for a torn tail and lead the engine to delete live tables, a compaction split across threads could drop range deletes, and a value log reclaim could remove segments a flush had just installed, reported in <a target="_blank" href="https://github.com/tidesdb/tidesdb/issues/712">#712</a>.  All three are fixed with tests that fail on the old code.  The release is a minor because <a target="_blank" href="https://github.com/tidesdb/tidesdb/pull/711">#711</a> adds two calls to the transaction API, and the on-disk format is unchanged.
-
-Thank you to everyone who contributed code, reports and reviews this year.
+Performance is only part of this release.  It also carries correctness fixes for the manifest, compaction and the value log, along with two new transaction calls, and the details are in the <a target="_blank" href="https://github.com/tidesdb/tidesdb/releases/tag/v10.3.0">v10.3.0 release notes</a>.
 
 Thank you for reading.
 
